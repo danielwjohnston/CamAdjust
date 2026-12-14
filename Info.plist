@@ -22,6 +22,8 @@
 	<string>13.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>CamAdjust shows a live preview so you can see changes to the webcam's settings. Video is never recorded or sent anywhere.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

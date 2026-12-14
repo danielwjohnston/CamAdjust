@@ -9,6 +9,7 @@ final class Preferences: ObservableObject {
     @Published var readInterval = Store.shared.readInterval { didSet { Store.shared.readInterval = readInterval } }
     @Published var writeInterval = Store.shared.writeInterval { didSet { Store.shared.writeInterval = writeInterval } }
     @Published var showValues = Store.shared.showValues { didSet { Store.shared.showValues = showValues } }
+    @Published var showPreview = Store.shared.showPreview { didSet { Store.shared.showPreview = showPreview } }
     @Published var blackAndWhiteIcon = Store.shared.blackAndWhiteIcon {
         didSet { Store.shared.blackAndWhiteIcon = blackAndWhiteIcon; notify() }
     }
@@ -31,153 +32,212 @@ final class Preferences: ObservableObject {
 
 // MARK: Panel
 
+/// One pane: the picture and profiles on the left, every control on the
+/// right. The picture stays in view while the controls scroll.
 struct PanelView: View {
     @ObservedObject var manager: CameraManager
+    @ObservedObject private var prefs = Preferences.shared
+    @StateObject private var popovers = PopoverState()
 
     var body: some View {
-        VStack(spacing: 0) {
+        Group {
             if let model = manager.selected {
-                HStack {
-                    Picker("Webcam", selection: Binding(get: { manager.selected?.id ?? "" },
-                                                        set: { manager.selectedID = $0 })) {
-                        ForEach(manager.cameras) { Text($0.name).tag($0.id) }
+                HStack(spacing: 0) {
+                    VStack(spacing: 12) {
+                        header(model)
+                        if prefs.showPreview {
+                            CameraPreview(uniqueID: model.id) { model.refreshFormat() }.id(model.id)
+                                .aspectRatio(16 / 9, contentMode: .fit)
+                                .layoutPriority(1)
+                        }
+                        ProfilesView(model: model).id(model.id)
+                            .frame(minHeight: 150, maxHeight: .infinity)
                     }
-                    .frame(maxWidth: 320)
-                    Spacer()
-                    Text(model.formatText).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    .padding(16)
+                    .frame(minWidth: 480, maxWidth: .infinity)
+                    Divider()
+                    ControlsColumn(model: model).id(model.id)
+                        .frame(width: 420)
                 }
-                .padding([.horizontal, .top])
-                CameraPanel(model: model, manager: manager).id(model.id)
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "web.camera").font(.system(size: 40)).foregroundStyle(.secondary)
                     Text("No UVC cameras found").font(.headline)
                     Text("Connect a USB webcam. It will appear here automatically.")
                         .foregroundStyle(.secondary)
+                    preferencesButton.padding(.top, 8)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(minWidth: 520, minHeight: 600)
+        .frame(minWidth: 901, minHeight: 540)
+    }
+
+    private func header(_ model: CameraModel) -> some View {
+        HStack(spacing: 8) {
+            Picker("Webcam", selection: Binding(get: { model.id }, set: { manager.selectedID = $0 })) {
+                ForEach(manager.cameras) { Text($0.name).tag($0.id) }
+            }
+            .labelsHidden()
+            .frame(maxWidth: 260)
+            Text(model.formatText).font(.callout).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            Spacer(minLength: 0)
+            Toggle(isOn: $prefs.showPreview) { Image(systemName: "video") }
+                .toggleStyle(.button)
+                .help(prefs.showPreview ? "Hide live preview" : "Show live preview")
+                .accessibilityLabel("Live preview")
+            preferencesButton
+        }
+    }
+
+    private var preferencesButton: some View {
+        Button { popovers.showingPreferences = true } label: { Image(systemName: "gearshape") }
+            .help("Preferences")
+            .accessibilityLabel("Preferences")
+            .popover(isPresented: $popovers.showingPreferences, arrowEdge: .bottom) {
+                PreferencesView().frame(width: 440, height: 430)
+            }
     }
 }
 
-struct CameraPanel: View {
-    @ObservedObject var model: CameraModel
-    @ObservedObject var manager: CameraManager
-    @ObservedObject private var prefs = Preferences.shared
+final class PopoverState: ObservableObject {
+    @Published var showingPreferences = false
+}
 
-    private func states(_ group: ControlGroup) -> [ControlState] {
-        model.states.filter { $0.spec.group == group }
-    }
+// MARK: Controls
+
+/// Controls grouped by what someone is trying to fix, in display order.
+/// (The order settings are written to the camera is `controlSpecs`.)
+private let controlSections: [(title: String, keys: [String])] = [
+    ("Picture", ["brightness", "contrast", "gamma", "sharpness"]),
+    ("Color", ["whiteBalance", "whiteBalanceU", "whiteBalanceV", "saturation", "hue"]),
+    ("Exposure", ["autoExposureMode", "exposure", "gain", "iris", "irisRelative", "backlight", "powerLine"]),
+    ("Focus & Framing", ["focus", "zoom", "pan", "tilt"]),
+]
+
+/// Auto switches and the rows that show them. If the camera lacks every row
+/// in the list, the switch gets a row of its own.
+private let autoSwitches: [(key: String, rows: [String])] = [
+    ("whiteBalanceAuto", ["whiteBalance"]),
+    ("whiteBalanceComponentAuto", ["whiteBalanceU", "whiteBalanceV"]),
+    ("hueAuto", ["hue"]),
+    ("focusAuto", ["focus"]),
+]
+
+/// Names short enough for the label column; the full name is the tooltip.
+private let shortTitles = [
+    "whiteBalance": "White Balance",
+    "backlight": "Backlight",
+    "powerLine": "Anti-flicker",
+    "autoExposureMode": "Mode",
+    "exposure": "Time",
+]
+
+private enum RowMetrics {
+    static let label: CGFloat = 96
+    static let auto: CGFloat = 54
+}
+
+struct ControlsColumn: View {
+    @ObservedObject var model: CameraModel
+    @ObservedObject private var prefs = Preferences.shared
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $manager.tab) {
-                ForEach(availableTabs) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding([.horizontal, .top])
-            Group {
-                switch availableTabs.contains(manager.tab) ? manager.tab : .basic {
-                case .basic: controls(.basic)
-                case .advanced: controls(.advanced, extra: AnyView(ledRow))
-                case .panTilt: controls(.panTilt, extra: AnyView(motorPad))
-                case .profiles: ProfilesView(model: model, manager: manager)
-                case .preferences: PreferencesView()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(controlSections, id: \.title) { section in
+                        let rows = rows(section.keys)
+                        let motor = section.keys.contains("pan") && model.camera.supportsMotorPanTilt
+                        if !rows.isEmpty || motor {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(section.title).font(.headline).accessibilityAddTraits(.isHeader)
+                                ForEach(rows, id: \.spec.key) { state in
+                                    ControlRow(model: model, state: state, auto: autoSwitch(for: state.spec.key),
+                                               showValue: prefs.showValues)
+                                }
+                                if motor { motorPad }
+                            }
+                        }
+                    }
+                    if model.camera.supportsLED { led }
+                    if model.states.isEmpty {
+                        Text("This webcam has no adjustable controls.").foregroundStyle(.secondary)
+                    }
                 }
+                .controlSize(.small)
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            Divider()
             HStack {
                 Button("Reset to Default") { model.resetToDefault() }
                 Spacer()
-                Button {
-                    model.refresh()
-                } label: { Label("Read from Webcam", systemImage: "arrow.clockwise") }
+                Button { model.refresh() } label: { Label("Read from Webcam", systemImage: "arrow.clockwise") }
+                    .help("Show the values the webcam has now")
             }
-            .padding([.horizontal, .bottom])
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
     }
 
-    private var availableTabs: [PanelTab] {
-        PanelTab.allCases.filter {
-            $0 != .panTilt || !states(.panTilt).isEmpty || model.camera.supportsMotorPanTilt
+    /// The section's supported controls, with an auto switch standing in for
+    /// a manual control the camera doesn't have.
+    private func rows(_ keys: [String]) -> [ControlState] {
+        keys.compactMap { key in
+            if let state = model.state(key) { return state }
+            guard let auto = autoSwitches.first(where: { $0.rows.first == key }),
+                  auto.rows.allSatisfy({ model.state($0) == nil }) else { return nil }
+            return model.state(auto.key)
         }
     }
 
-    @ViewBuilder
-    private func controls(_ group: ControlGroup, extra: AnyView? = nil) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(states(group), id: \.spec.key) { state in
-                    ControlRow(model: model, state: state, showValue: prefs.showValues)
-                }
-                if let extra { extra }
-                if states(group).isEmpty && extra == nil {
-                    Text("This webcam has no \(group.rawValue.lowercased()) controls.").foregroundStyle(.secondary)
-                }
-            }
-            .padding()
-        }
+    /// The auto switch shown on this row: the first supported row it governs.
+    private func autoSwitch(for key: String) -> ControlState? {
+        guard let auto = autoSwitches.first(where: { $0.rows.contains(key) }),
+              auto.rows.first(where: { model.state($0) != nil }) == key else { return nil }
+        return model.state(auto.key)
     }
 
-    @ViewBuilder
-    private var ledRow: some View {
-        if model.camera.supportsLED {
+    private var led: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Light").font(.headline).accessibilityAddTraits(.isHeader)
             Picker("LED", selection: Binding(get: { model.ledMode }, set: { model.setLED($0) })) {
                 ForEach(LEDMode.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
         }
     }
 
-    @ViewBuilder
     private var motorPad: some View {
-        if model.camera.supportsMotorPanTilt {
-            VStack(spacing: 6) {
-                Text("Motor").font(.headline)
-                Button { model.camera.panTiltStep(.up) } label: { Image(systemName: "chevron.up") }
-                HStack(spacing: 6) {
-                    Button { model.camera.panTiltStep(.left) } label: { Image(systemName: "chevron.left") }
-                    Button("Reset") { model.camera.panTiltStep(.reset) }
-                    Button { model.camera.panTiltStep(.right) } label: { Image(systemName: "chevron.right") }
-                }
-                Button { model.camera.panTiltStep(.down) } label: { Image(systemName: "chevron.down") }
-            }
-            .frame(maxWidth: .infinity)
+        HStack(spacing: 8) {
+            Text("Motor").frame(width: RowMetrics.label, alignment: .leading)
+            motorButton("chevron.left", "Pan left", .left)
+            motorButton("chevron.right", "Pan right", .right)
+            motorButton("chevron.up", "Tilt up", .up)
+            motorButton("chevron.down", "Tilt down", .down)
+            Button("Center") { model.camera.panTiltStep(.reset) }
         }
+    }
+
+    private func motorButton(_ symbol: String, _ name: String, _ step: PanTiltStep) -> some View {
+        Button { model.camera.panTiltStep(step) } label: { Image(systemName: symbol).frame(width: 14, height: 14) }
+            .help(name)
+            .accessibilityLabel(name)
     }
 }
 
-// MARK: One control
-
-private let controlIcons: [String: (String, String)] = [
-    "brightness": ("sun.min", "sun.max.fill"),
-    "contrast": ("circle.lefthalf.filled", "circle.lefthalf.striped.horizontal"),
-    "hue": ("paintpalette", "paintpalette.fill"),
-    "saturation": ("drop", "drop.fill"),
-    "sharpness": ("aqi.low", "aqi.high"),
-    "gamma": ("chart.line.flattrend.xyaxis", "chart.line.uptrend.xyaxis"),
-    "whiteBalance": ("flame", "snowflake"),
-    "whiteBalanceU": ("circle", "circle.fill"),
-    "whiteBalanceV": ("circle", "circle.fill"),
-    "backlight": ("person", "person.fill.viewfinder"),
-    "gain": ("speaker.wave.1", "speaker.wave.3"),
-    "exposure": ("timer", "timer.circle.fill"),
-    "iris": ("camera.aperture", "circle.dashed"),
-    "focus": ("mountain.2", "flower"),
-    "zoom": ("minus.magnifyingglass", "plus.magnifyingglass"),
-    "pan": ("arrow.left", "arrow.right"),
-    "tilt": ("arrow.down", "arrow.up"),
-]
-
+/// One control on one line: name, slider, value with step arrows, and the
+/// auto switch if the camera can drive it.
 struct ControlRow: View {
     @ObservedObject var model: CameraModel
     let state: ControlState
+    let auto: ControlState?
     let showValue: Bool
 
     private var key: String { state.spec.key }
+    private var title: String { shortTitles[key] ?? state.spec.title }
     private var value: Int { model.values[key] ?? state.cur }
     private var automatic: Bool { model.isAutomatic(state.spec) }
 
@@ -186,47 +246,70 @@ struct ControlRow: View {
         case .toggle:
             Toggle(state.spec.title, isOn: Binding(get: { value != 0 }, set: { model.set(key, $0 ? 1 : 0) }))
         case .choice:
-            Picker(state.spec.title, selection: Binding(get: { value }, set: { model.set(key, $0) })) {
-                ForEach(state.choices, id: \.value) { Text($0.title).tag($0.value) }
+            HStack(spacing: 8) {
+                label
+                Picker(state.spec.title, selection: Binding(get: { value }, set: { model.set(key, $0) })) {
+                    ForEach(state.choices, id: \.value) { Text($0.title).tag($0.value) }
+                }
+                .labelsHidden()
+                .fixedSize()
             }
         case .relative:
-            HStack {
-                Text(state.spec.title)
-                Spacer()
+            HStack(spacing: 8) {
+                label
                 Button { model.camera.stepRelative(key, direction: -1) } label: { Image(systemName: "minus") }
+                    .accessibilityLabel("Decrease \(state.spec.title)")
                 Button { model.camera.stepRelative(key, direction: 1) } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("Increase \(state.spec.title)")
             }
         case .slider:
             slider
         }
     }
 
+    private var label: some View {
+        Text(title)
+            .lineLimit(1)
+            .frame(width: RowMetrics.label, alignment: .leading)
+            .help(state.spec.title)
+    }
+
     private var slider: some View {
-        let icons = controlIcons[key] ?? ("minus", "plus")
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(state.spec.title)
-                if automatic { Text("Auto").font(.caption).foregroundStyle(.secondary) }
-                Spacer()
-                if showValue {
-                    TextField("", value: Binding(get: { value }, set: { commit($0) }),
-                              format: .number.grouping(.never))
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 70)
-                        .monospacedDigit()
+        HStack(spacing: 8) {
+            Group {
+                label
+                Slider(value: Binding(get: { Double(value) }, set: { commit(Int($0.rounded())) }),
+                       in: Double(state.min)...Double(max(state.max, state.min + 1)))
+                    .accessibilityLabel(state.spec.title)
+                HStack(spacing: 2) {
+                    if showValue {
+                        TextField("", value: Binding(get: { value }, set: { commit($0) }),
+                                  format: .number.grouping(.never))
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 54)
+                            .monospacedDigit()
+                            .accessibilityLabel("\(state.spec.title) value")
+                    }
+                    Stepper(state.spec.title, onIncrement: { commit(value + state.res) },
+                            onDecrement: { commit(value - state.res) })
+                        .labelsHidden()
                 }
             }
-            HStack(spacing: 6) {
-                Button { commit(value - state.res) } label: { Image(systemName: icons.0).frame(width: 18) }
-                    .buttonStyle(.borderless)
-                Slider(value: Binding(get: { Double(value) }, set: { commit(Int($0.rounded())) }),
-                       in: Double(state.min)...Double(state.max))
-                Button { commit(value + state.res) } label: { Image(systemName: icons.1).frame(width: 18) }
-                    .buttonStyle(.borderless)
+            .disabled(automatic)
+            .opacity(automatic ? 0.5 : 1)
+            // The column is kept on every row so the sliders line up.
+            Group {
+                if let auto {
+                    Toggle("Auto", isOn: Binding(get: { (model.values[auto.spec.key] ?? auto.cur) != 0 },
+                                                 set: { model.set(auto.spec.key, $0 ? 1 : 0) }))
+                        .help(auto.spec.title)
+                        .accessibilityLabel(auto.spec.title)
+                } else {
+                    Color.clear.frame(height: 1)
+                }
             }
+            .frame(width: RowMetrics.auto, alignment: .leading)
         }
-        .disabled(automatic)
-        .opacity(automatic ? 0.6 : 1)
     }
 
     /// Clamps to the range and snaps to the camera's step size.
@@ -241,115 +324,118 @@ struct ControlRow: View {
 
 final class ProfilesState: ObservableObject {
     @Published var names: [String] = []
-    @Published var selection: String?
     @Published var newName = ""
     @Published var showingSave = false
-    @Published var confirmDelete = false
-    @Published var startup: String = ""
+    @Published var scheduling: String?
+    @Published var deleting: String?
+    @Published var startup: String?
     @Published var schedules: [Schedule] = []
     @Published var newTime = Date()
-    @Published var newScheduleProfile = Store.cameraDefaultProfile
 }
 
+/// One row per profile. Clicking applies it; its startup and schedule
+/// settings live on the row, so there is no separate place to look.
 struct ProfilesView: View {
     @ObservedObject var model: CameraModel
-    let manager: CameraManager
     @StateObject private var vm = ProfilesState()
 
     private var allNames: [String] { [Store.cameraDefaultProfile] + vm.names }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                GroupBox("Profiles for \(model.name)") {
-                    VStack(alignment: .leading) {
-                        List(allNames, id: \.self, selection: $vm.selection) { Text($0) }
-                            .frame(height: 140)
-                        HStack {
-                            Button("Apply") { if let s = vm.selection { model.applyProfile(s) } }
-                                .disabled(vm.selection == nil)
-                            Button("Save New Profile…") { vm.newName = ""; vm.showingSave = true }
-                            Button("Update Profile") {
-                                if let s = vm.selection { Store.shared.saveProfile(s, values: model.settingValues,
-                                                                               for: model.modelID) }
-                            }
-                            .disabled(vm.selection == nil || vm.selection == Store.cameraDefaultProfile)
-                            Button("Delete…", role: .destructive) { vm.confirmDelete = true }
-                                .disabled(vm.selection == nil || vm.selection == Store.cameraDefaultProfile)
-                        }
-                        Text("Image quality may still change with lighting, even with saved settings.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Profiles").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button { vm.newName = ""; vm.showingSave = true } label: {
+                    Label("Save as Profile…", systemImage: "plus")
                 }
-
-                GroupBox("Startup") {
-                    Picker("Load at start and when connected", selection: $vm.startup) {
-                        Text("None").tag("")
-                        ForEach(allNames, id: \.self) { Text($0).tag($0) }
-                    }
-                    .onChange(of: vm.startup) { value in
-                        Store.shared.setStartupProfile(value.isEmpty ? nil : value, for: model.modelID)
-                    }
-                }
-
-                GroupBox("Schedule") {
-                    VStack(alignment: .leading) {
-                        ForEach(vm.schedules.filter { $0.modelID == model.modelID }) { schedule in
-                            HStack {
-                                Toggle("", isOn: Binding(get: { schedule.enabled }, set: { on in
-                                    updateSchedules { list in
-                                        if let i = list.firstIndex(where: { $0.id == schedule.id }) {
-                                            list[i].enabled = on
-                                        }
-                                    }
-                                })).labelsHidden()
-                                Text(schedule.timeText).monospacedDigit()
-                                Text("Apply “\(schedule.profile)”")
-                                Spacer()
-                                Button(role: .destructive) {
-                                    updateSchedules { $0.removeAll { $0.id == schedule.id } }
-                                } label: { Image(systemName: "trash") }
-                                    .buttonStyle(.borderless)
-                            }
-                        }
-                        HStack {
-                            DatePicker("", selection: $vm.newTime, displayedComponents: .hourAndMinute).labelsHidden()
-                            Picker("", selection: $vm.newScheduleProfile) {
-                                ForEach(allNames, id: \.self) { Text($0).tag($0) }
-                            }
-                            .labelsHidden()
-                            Button("Add Schedule") { addSchedule() }
-                        }
-                        Text("Applies the profile to \(model.name) at this time every day.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+                .popover(isPresented: $vm.showingSave, arrowEdge: .bottom) { saveForm }
             }
-            .padding()
+            ScrollView {
+                VStack(spacing: 2) { ForEach(allNames, id: \.self) { row($0) } }
+                    .padding(4)
+            }
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
         }
         .onAppear(perform: reload)
-        .sheet(isPresented: $vm.showingSave) { saveSheet }
-        .alert("Delete Profile", isPresented: $vm.confirmDelete) {
+        .alert("Delete “\(vm.deleting ?? "")”?",
+               isPresented: Binding(get: { vm.deleting != nil }, set: { if !$0 { vm.deleting = nil } }),
+               presenting: vm.deleting) { name in
             Button("Delete", role: .destructive) {
-                if let s = vm.selection { Store.shared.deleteProfile(s, for: model.modelID) }
-                vm.selection = nil
+                Store.shared.deleteProfile(name, for: model.modelID)
                 reload()
             }
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Settings “\(vm.selection ?? "")” will be deleted.")
+        } message: { _ in
+            Text("Its daily schedules are deleted too.")
         }
     }
 
-    private var saveSheet: some View {
+    private func row(_ name: String) -> some View {
+        let active = model.settings(forProfile: name).map(model.matches) ?? false
+        return HStack(spacing: 8) {
+            Button { model.applyProfile(name) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark").opacity(active ? 1 : 0).foregroundStyle(Color.accentColor)
+                    Text(name).lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(summary(name)).font(.callout).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Apply \(name)")
+            .accessibilityAddTraits(active ? .isSelected : [])
+            Menu {
+                if name != Store.cameraDefaultProfile {
+                    Button("Update with Current Settings") {
+                        Store.shared.saveProfile(name, values: model.settingValues, for: model.modelID)
+                        reload()
+                    }
+                    Divider()
+                }
+                Toggle("Apply at Start and When Connected", isOn: Binding(
+                    get: { vm.startup == name },
+                    set: { Store.shared.setStartupProfile($0 ? name : nil, for: model.modelID); reload() }))
+                Button("Daily Schedule…") { vm.scheduling = name }
+                if name != Store.cameraDefaultProfile {
+                    Divider()
+                    Button("Delete…", role: .destructive) { vm.deleting = name }
+                }
+            } label: { Image(systemName: "ellipsis.circle") }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("Options for \(name)")
+                .popover(isPresented: Binding(get: { vm.scheduling == name },
+                                              set: { if !$0 { vm.scheduling = nil } })) { scheduleForm(name) }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(active ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func schedules(_ name: String) -> [Schedule] {
+        vm.schedules.filter { $0.modelID == model.modelID && $0.profile == name }
+            .sorted { ($0.hour, $0.minute) < ($1.hour, $1.minute) }
+    }
+
+    /// For example "At start · Daily 08:00, 17:30".
+    private func summary(_ name: String) -> String {
+        let times = schedules(name).filter(\.enabled).map(\.timeText)
+        return [vm.startup == name ? "At start" : nil,
+                times.isEmpty ? nil : "Daily " + times.joined(separator: ", ")]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var saveForm: some View {
         let trimmed = vm.newName.trimmingCharacters(in: .whitespaces)
         let conflict = allNames.contains(trimmed)
-        return VStack(alignment: .leading, spacing: 12) {
-            Text("Save New Profile").font(.headline)
-            TextField("Profile Name", text: $vm.newName).frame(width: 260)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Save the current settings as").font(.headline)
+            TextField("Profile name", text: $vm.newName).frame(width: 240)
             if conflict {
-                Text("Profile “\(trimmed)” already exists. Please use another name.")
-                    .font(.caption).foregroundStyle(.red)
+                Text("“\(trimmed)” already exists. Use another name.").font(.caption).foregroundStyle(.red)
             }
             HStack {
                 Spacer()
@@ -358,7 +444,6 @@ struct ProfilesView: View {
                     Store.shared.saveProfile(trimmed, values: model.settingValues, for: model.modelID)
                     vm.showingSave = false
                     reload()
-                    vm.selection = trimmed
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(trimmed.isEmpty || conflict)
@@ -367,9 +452,38 @@ struct ProfilesView: View {
         .padding()
     }
 
+    private func scheduleForm(_ name: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Apply “\(name)” every day at").font(.headline)
+            ForEach(schedules(name)) { schedule in
+                HStack {
+                    Toggle(schedule.timeText, isOn: Binding(get: { schedule.enabled }, set: { on in
+                        updateSchedules { list in
+                            if let i = list.firstIndex(where: { $0.id == schedule.id }) { list[i].enabled = on }
+                        }
+                    }))
+                    .monospacedDigit()
+                    Spacer()
+                    Button { updateSchedules { $0.removeAll { $0.id == schedule.id } } } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Remove \(schedule.timeText)")
+                }
+            }
+            HStack {
+                DatePicker("Time", selection: $vm.newTime, displayedComponents: .hourAndMinute).labelsHidden()
+                Spacer()
+                Button("Add Time") { addSchedule(name) }
+            }
+        }
+        .padding()
+        .frame(width: 280)
+    }
+
     private func reload() {
         vm.names = Store.shared.profileNames(for: model.modelID)
-        vm.startup = Store.shared.startupProfile(for: model.modelID) ?? ""
+        vm.startup = Store.shared.startupProfile(for: model.modelID)
         vm.schedules = Store.shared.schedules
     }
 
@@ -380,9 +494,9 @@ struct ProfilesView: View {
         vm.schedules = list
     }
 
-    private func addSchedule() {
+    private func addSchedule(_ name: String) {
         let parts = Calendar.current.dateComponents([.hour, .minute], from: vm.newTime)
-        let schedule = Schedule(modelID: model.modelID, cameraName: model.name, profile: vm.newScheduleProfile,
+        let schedule = Schedule(modelID: model.modelID, cameraName: model.name, profile: name,
                                 hour: parts.hour ?? 0, minute: parts.minute ?? 0)
         updateSchedules { $0.append(schedule) }
     }

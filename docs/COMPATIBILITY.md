@@ -47,8 +47,8 @@ responding, CamAdjust wakes the device and retries once.
 
 - Menu bar app with a colour or black-and-white icon. The icon can be
   hidden, and opening the app again shows the panel.
-- Control panel with a camera selector, Basic / Advanced / Pan-Tilt
-  sections, the current video format and FPS, and Reset to Default.
+- Control panel with a camera selector, every supported control, the current
+  video format and FPS, and Reset to Default.
 - Profiles per camera model: Camera Default, Save New, Update, Delete, with
   a name-conflict check. A startup profile is applied at launch.
 - Daily schedules that apply a profile to a camera at a set time.

@@ -7,11 +7,9 @@ re-application when other apps or sleep reset your camera.
 
 Native Swift, universal binary (Apple Silicon + Intel), macOS 13 or later.
 
-| Basic | Advanced |
-|---|---|
-| ![Basic controls](docs/screenshots/basic.png) | ![Advanced controls](docs/screenshots/advanced.png) |
-| **Profiles and schedules** | **Preferences** |
-| ![Profiles](docs/screenshots/profiles.png) | ![Preferences](docs/screenshots/preferences.png) |
+Everything is in one pane: the live preview stays in view on the left with
+your profiles under it, and every control your webcam supports is on the
+right, grouped into Picture, Color, Exposure, and Focus & Framing.
 
 CamAdjust is an independent, from-scratch replacement for the x86_64-only
 Webcam Settings 3.0, with at least the same features. See
@@ -69,6 +67,7 @@ icon in the menu bar.
 | Named profiles per camera, Camera Default, save/update/delete | Yes | Yes |
 | Load profile at start | Yes | Yes, also when the camera is plugged in |
 | Daily profile schedules | Yes | Yes, with per-schedule on/off |
+| Live preview while you adjust | No | Yes, can be turned off |
 | Read auto values interval | Yes | Yes |
 | Write settings back interval (for apps that reset the camera) | Yes | Yes |
 | Re-apply after sleep/wake | Restarts timers | Restarts timers and rewrites settings |
@@ -101,10 +100,15 @@ sleep/wake.
 
 ## Tips
 
+- The live preview shows the picture as other people see it, not mirrored.
+  macOS asks for camera access the first time; every other feature works
+  without it. The video button above the preview turns it off,
+  and the camera stops whenever the panel isn't visible.
 - If the menu bar icon is hidden, open CamAdjust again from Finder or
   Spotlight to show the panel.
-- `open build/CamAdjust.app --args -PanelTab Profiles` opens the panel
-  on a given tab.
+- Click a profile to apply it. The checkmark shows which profile matches the
+  current settings. The ••• menu on each profile updates or deletes it,
+  applies it at start, or schedules it daily.
 
 ## Acknowledgements
 
@@ -128,4 +132,6 @@ Mactaris's product name and is used here only to describe compatibility.
 Release builds are ad-hoc signed, not notarized: there is no paid Apple
 Developer ID behind this project. macOS asks you to approve the app once
 (see Install). To ship a notarized build, sign with a Developer ID
-certificate and notarize with `notarytool`.
+certificate, add the `com.apple.security.device.camera` entitlement (the
+live preview needs it under the hardened runtime), and notarize with
+`notarytool`.

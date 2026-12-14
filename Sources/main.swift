@@ -166,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func showPanel() {
         if panel == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 660),
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 700),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                   backing: .buffered, defer: false)
             window.title = "CamAdjust"
@@ -174,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.center()
-            window.setFrameAutosaveName("CamAdjustPanel")
+            window.setFrameAutosaveName("CamAdjustPane")
             panel = window
         }
         manager.selected?.refresh()

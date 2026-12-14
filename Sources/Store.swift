@@ -45,6 +45,7 @@ final class Store {
         static let blackAndWhiteIcon = "BlackandWhiteMenuIcon"
         static let hideMenuBarIcon = "HideMenuBarIcon"
         static let showValues = "DisplayValue"
+        static let showPreview = "ShowPreview"
         static let welcomeShown = "WelcomeShown"
     }
 
@@ -55,6 +56,7 @@ final class Store {
             Key.blackAndWhiteIcon: true,
             Key.hideMenuBarIcon: false,
             Key.showValues: true,
+            Key.showPreview: true,
         ])
     }
 
@@ -83,6 +85,11 @@ final class Store {
     var showValues: Bool {
         get { defaults.bool(forKey: Key.showValues) }
         set { defaults.set(newValue, forKey: Key.showValues) }
+    }
+
+    var showPreview: Bool {
+        get { defaults.bool(forKey: Key.showPreview) }
+        set { defaults.set(newValue, forKey: Key.showPreview) }
     }
 
     var welcomeShown: Bool {

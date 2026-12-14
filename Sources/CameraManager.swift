@@ -23,8 +23,10 @@ final class CameraModel: ObservableObject, Identifiable {
     func refresh() {
         states = camera.readStates()
         values = Dictionary(uniqueKeysWithValues: states.map { ($0.spec.key, $0.cur) })
-        formatText = Self.formatText(uniqueID: camera.uniqueID)
+        refreshFormat()
     }
+
+    func refreshFormat() { formatText = Self.formatText(uniqueID: camera.uniqueID) }
 
     func state(_ key: String) -> ControlState? { states.first { $0.spec.key == key } }
 
@@ -48,6 +50,21 @@ final class CameraModel: ObservableObject, Identifiable {
     func isAutomatic(_ spec: ControlSpec) -> Bool {
         guard let dep = spec.dependsOn, let v = values[dep] else { return false }
         return spec.isAutomatic?(v) ?? false
+    }
+
+    /// True when the camera already has these settings. Values the camera is
+    /// driving itself are ignored, because they drift with the light.
+    func matches(_ settings: SettingValues) -> Bool {
+        let exposureIsAuto = controlSpecs.first { $0.key == "exposure" }.map(isAutomatic) ?? false
+        let comparable = settings.filter { key, _ in
+            guard let spec = state(key)?.spec else { return false }
+            return !isAutomatic(spec) && !(key == "gain" && exposureIsAuto)
+        }
+        return !comparable.isEmpty && comparable.allSatisfy { values[$0.key] == $0.value }
+    }
+
+    func settings(forProfile name: String) -> SettingValues? {
+        name == Store.cameraDefaultProfile ? defaultValues : Store.shared.profile(name, for: modelID)
     }
 
     private var pendingWrites: SettingValues = [:]
@@ -80,11 +97,7 @@ final class CameraModel: ObservableObject, Identifiable {
     }
 
     func applyProfile(_ name: String) {
-        if name == Store.cameraDefaultProfile {
-            apply(defaultValues)
-        } else if let saved = Store.shared.profile(name, for: modelID) {
-            apply(saved)
-        }
+        if let settings = settings(forProfile: name) { apply(settings) }
     }
 
     func resetToDefault() { apply(defaultValues) }
@@ -116,15 +129,7 @@ final class CameraModel: ObservableObject, Identifiable {
     }
 
     private static func formatText(uniqueID: String) -> String {
-        let types: [AVCaptureDevice.DeviceType]
-        if #available(macOS 14.0, *) {
-            types = [.external]
-        } else {
-            types = [.externalUnknown]
-        }
-        let session = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .unspecified)
-        guard let device = session.devices.first(where: { $0.uniqueID.lowercased() == uniqueID.lowercased() })
-        else { return "" }
+        guard let device = captureDevice(uniqueID: uniqueID) else { return "" }
         let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
         let duration = device.activeVideoMinFrameDuration
         let fps = duration.seconds > 0 ? 1 / duration.seconds : device.activeFormat.videoSupportedFrameRateRanges
@@ -133,18 +138,23 @@ final class CameraModel: ObservableObject, Identifiable {
     }
 }
 
-enum PanelTab: String, CaseIterable, Identifiable {
-    case basic = "Basic", advanced = "Advanced", panTilt = "Pan / Tilt", profiles = "Profiles",
-         preferences = "Preferences"
-    var id: String { rawValue }
+/// The AVFoundation device for a UVC camera. Built-in cameras are included
+/// because some Macs connect theirs over USB.
+func captureDevice(uniqueID: String) -> AVCaptureDevice? {
+    var types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera]
+    if #available(macOS 14.0, *) {
+        types.append(.external)
+    } else {
+        types.append(.externalUnknown)
+    }
+    return AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .unspecified)
+        .devices.first { $0.uniqueID.lowercased() == uniqueID.lowercased() }
 }
 
 /// Owns the camera list, hot-plug notifications, timers and schedules.
 final class CameraManager: ObservableObject {
     @Published private(set) var cameras: [CameraModel] = []
     @Published var selectedID: String?
-    /// Starting tab; `open CamAdjust.app --args -PanelTab Profiles` picks another.
-    @Published var tab: PanelTab = UserDefaults.standard.string(forKey: "PanelTab").flatMap(PanelTab.init) ?? .basic
 
     var selected: CameraModel? { cameras.first { $0.id == selectedID } ?? cameras.first }
 

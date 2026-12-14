@@ -8,13 +8,6 @@ enum UVCEntity {
     case processingUnit
 }
 
-enum ControlGroup: String, CaseIterable, Identifiable {
-    case basic = "Basic"
-    case advanced = "Advanced"
-    case panTilt = "Pan / Tilt"
-    var id: String { rawValue }
-}
-
 struct ControlChoice: Hashable {
     let value: Int
     let title: String
@@ -31,7 +24,6 @@ enum ControlKind {
 struct ControlSpec {
     let key: String           // stable key used in profiles
     let title: String
-    let group: ControlGroup
     let entity: UVCEntity
     let selector: UInt8
     let wireSize: Int         // full control length on the wire
@@ -44,12 +36,11 @@ struct ControlSpec {
     let dependsOn: String?
     let isAutomatic: ((Int) -> Bool)?
 
-    init(_ key: String, _ title: String, _ group: ControlGroup, _ entity: UVCEntity, _ selector: UInt8,
+    init(_ key: String, _ title: String, _ entity: UVCEntity, _ selector: UInt8,
          size: Int, wireSize: Int? = nil, offset: Int = 0, signed: Bool = false,
          kind: ControlKind = .slider, dependsOn: String? = nil, isAutomatic: ((Int) -> Bool)? = nil) {
         self.key = key
         self.title = title
-        self.group = group
         self.entity = entity
         self.selector = selector
         self.wireSize = wireSize ?? size
@@ -85,48 +76,48 @@ private let isOn: (Int) -> Bool = { $0 != 0 }
 /// Ordered so that mode and auto switches are written before the manual
 /// values they gate. Profiles are applied in this order.
 let controlSpecs: [ControlSpec] = [
-    // Basic
-    ControlSpec("brightness", "Brightness", .basic, .processingUnit, 0x02, size: 2, signed: true),
-    ControlSpec("contrast", "Contrast", .basic, .processingUnit, 0x03, size: 2),
-    ControlSpec("hueAuto", "Auto Hue", .basic, .processingUnit, 0x10, size: 1, kind: .toggle),
-    ControlSpec("hue", "Hue", .basic, .processingUnit, 0x06, size: 2, signed: true,
+    // Picture and color
+    ControlSpec("brightness", "Brightness", .processingUnit, 0x02, size: 2, signed: true),
+    ControlSpec("contrast", "Contrast", .processingUnit, 0x03, size: 2),
+    ControlSpec("hueAuto", "Auto Hue", .processingUnit, 0x10, size: 1, kind: .toggle),
+    ControlSpec("hue", "Hue", .processingUnit, 0x06, size: 2, signed: true,
                 dependsOn: "hueAuto", isAutomatic: isOn),
-    ControlSpec("saturation", "Saturation", .basic, .processingUnit, 0x07, size: 2),
-    ControlSpec("sharpness", "Sharpness", .basic, .processingUnit, 0x08, size: 2),
-    ControlSpec("gamma", "Gamma", .basic, .processingUnit, 0x09, size: 2),
-    ControlSpec("whiteBalanceAuto", "Auto White Balance", .basic, .processingUnit, 0x0B, size: 1, kind: .toggle),
-    ControlSpec("whiteBalance", "White Balance Temperature", .basic, .processingUnit, 0x0A, size: 2,
+    ControlSpec("saturation", "Saturation", .processingUnit, 0x07, size: 2),
+    ControlSpec("sharpness", "Sharpness", .processingUnit, 0x08, size: 2),
+    ControlSpec("gamma", "Gamma", .processingUnit, 0x09, size: 2),
+    ControlSpec("whiteBalanceAuto", "Auto White Balance", .processingUnit, 0x0B, size: 1, kind: .toggle),
+    ControlSpec("whiteBalance", "White Balance Temperature", .processingUnit, 0x0A, size: 2,
                 dependsOn: "whiteBalanceAuto", isAutomatic: isOn),
-    ControlSpec("whiteBalanceComponentAuto", "Auto White Balance U/V", .basic, .processingUnit, 0x0D, size: 1,
+    ControlSpec("whiteBalanceComponentAuto", "Auto White Balance U/V", .processingUnit, 0x0D, size: 1,
                 kind: .toggle),
-    ControlSpec("whiteBalanceU", "White Balance U", .basic, .processingUnit, 0x0C, size: 2, wireSize: 4, offset: 0,
+    ControlSpec("whiteBalanceU", "White Balance U", .processingUnit, 0x0C, size: 2, wireSize: 4, offset: 0,
                 dependsOn: "whiteBalanceComponentAuto", isAutomatic: isOn),
-    ControlSpec("whiteBalanceV", "White Balance V", .basic, .processingUnit, 0x0C, size: 2, wireSize: 4, offset: 2,
+    ControlSpec("whiteBalanceV", "White Balance V", .processingUnit, 0x0C, size: 2, wireSize: 4, offset: 2,
                 dependsOn: "whiteBalanceComponentAuto", isAutomatic: isOn),
-    ControlSpec("backlight", "Backlight Compensation", .basic, .processingUnit, 0x01, size: 2),
-    ControlSpec("powerLine", "Power Line Frequency (anti-flicker)", .basic, .processingUnit, 0x05, size: 1,
+    ControlSpec("backlight", "Backlight Compensation", .processingUnit, 0x01, size: 2),
+    ControlSpec("powerLine", "Power Line Frequency (anti-flicker)", .processingUnit, 0x05, size: 1,
                 kind: .choice(powerLineChoices)),
 
-    // Advanced
-    ControlSpec("autoExposureMode", "Auto-Exposure Mode", .advanced, .cameraTerminal, 0x02, size: 1,
+    // Exposure, focus and zoom
+    ControlSpec("autoExposureMode", "Auto-Exposure Mode", .cameraTerminal, 0x02, size: 1,
                 kind: .choice(autoExposureChoices)),
-    ControlSpec("exposure", "Exposure Time", .advanced, .cameraTerminal, 0x04, size: 4,
+    ControlSpec("exposure", "Exposure Time", .cameraTerminal, 0x04, size: 4,
                 dependsOn: "autoExposureMode",
                 isAutomatic: { $0 == AEMode.auto || $0 == AEMode.aperturePriority }),
-    ControlSpec("gain", "Gain", .advanced, .processingUnit, 0x04, size: 2),
-    ControlSpec("iris", "Aperture", .advanced, .cameraTerminal, 0x09, size: 2,
+    ControlSpec("gain", "Gain", .processingUnit, 0x04, size: 2),
+    ControlSpec("iris", "Aperture", .cameraTerminal, 0x09, size: 2,
                 dependsOn: "autoExposureMode",
                 isAutomatic: { $0 == AEMode.auto || $0 == AEMode.shutterPriority }),
-    ControlSpec("irisRelative", "Aperture (step)", .advanced, .cameraTerminal, 0x0A, size: 1, signed: true,
+    ControlSpec("irisRelative", "Aperture (step)", .cameraTerminal, 0x0A, size: 1, signed: true,
                 kind: .relative),
-    ControlSpec("focusAuto", "Auto Focus", .advanced, .cameraTerminal, 0x08, size: 1, kind: .toggle),
-    ControlSpec("focus", "Focus", .advanced, .cameraTerminal, 0x06, size: 2,
+    ControlSpec("focusAuto", "Auto Focus", .cameraTerminal, 0x08, size: 1, kind: .toggle),
+    ControlSpec("focus", "Focus", .cameraTerminal, 0x06, size: 2,
                 dependsOn: "focusAuto", isAutomatic: isOn),
-    ControlSpec("zoom", "Zoom", .advanced, .cameraTerminal, 0x0B, size: 2),
+    ControlSpec("zoom", "Zoom", .cameraTerminal, 0x0B, size: 2),
 
     // Pan / Tilt (absolute, arc-seconds)
-    ControlSpec("pan", "Pan", .panTilt, .cameraTerminal, 0x0D, size: 4, wireSize: 8, offset: 0, signed: true),
-    ControlSpec("tilt", "Tilt", .panTilt, .cameraTerminal, 0x0D, size: 4, wireSize: 8, offset: 4, signed: true),
+    ControlSpec("pan", "Pan", .cameraTerminal, 0x0D, size: 4, wireSize: 8, offset: 0, signed: true),
+    ControlSpec("tilt", "Tilt", .cameraTerminal, 0x0D, size: 4, wireSize: 8, offset: 4, signed: true),
 ]
 
 /// Keys that the camera changes on its own while an auto mode is on; the

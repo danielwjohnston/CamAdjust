@@ -62,6 +62,7 @@ icon in the menu bar.
 | Exposure "knob" cameras (LifeCam, Creative, HP) | Yes | Yes |
 | LifeCam Studio stepped zoom | Yes | Yes |
 | Sliders with −/+ step buttons and value field | Yes | Yes, stepped by the camera's resolution |
+| Reset a single control to its default | No | Yes |
 | Controls greyed out while their auto mode is on | Partly | Yes |
 | Video format and FPS | Yes | Yes |
 | Named profiles per camera, Camera Default, save/update/delete | Yes | Yes |
@@ -106,6 +107,8 @@ sleep/wake.
   and the camera stops whenever the panel isn't visible.
 - If the menu bar icon is hidden, open CamAdjust again from Finder or
   Spotlight to show the panel.
+- Double-click a control's name to reset just that control, or right-click it
+  to see its default first. Reset to Default resets everything.
 - Click a profile to apply it. The checkmark shows which profile matches the
   current settings. The ••• menu on each profile updates or deletes it,
   applies it at start, or schedules it daily.

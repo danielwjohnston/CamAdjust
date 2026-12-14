@@ -241,6 +241,20 @@ struct ControlRow: View {
     private var value: Int { model.values[key] ?? state.cur }
     private var automatic: Bool { model.isAutomatic(state.spec) }
 
+    /// The camera's default, if it can be set: some cameras report one
+    /// outside the range or modes they support.
+    private var resetValue: Int? {
+        switch state.spec.kind {
+        case .slider: return (state.min...state.max).contains(state.def) ? state.def : nil
+        case .choice: return state.choices.contains { $0.value == state.def } ? state.def : nil
+        case .toggle, .relative: return nil
+        }
+    }
+
+    private var resetValueTitle: String {
+        state.choices.first { $0.value == state.def }?.title ?? String(state.def)
+    }
+
     var body: some View {
         switch state.spec.kind {
         case .toggle:
@@ -267,11 +281,28 @@ struct ControlRow: View {
         }
     }
 
+    /// Double-clicking the name, or its context menu, resets this control.
+    @ViewBuilder
     private var label: some View {
-        Text(title)
+        let text = Text(title)
             .lineLimit(1)
             .frame(width: RowMetrics.label, alignment: .leading)
-            .help(state.spec.title)
+            .contentShape(Rectangle())
+        if let resetValue {
+            text.help("\(state.spec.title). Double-click to reset to \(resetValueTitle).")
+                .onTapGesture(count: 2) { reset(to: resetValue) }
+                .contextMenu {
+                    Button("Reset to Default (\(resetValueTitle))") { reset(to: resetValue) }
+                        .disabled(value == resetValue)
+                }
+                .accessibilityAction(named: "Reset to Default") { reset(to: resetValue) }
+        } else {
+            text.help(state.spec.title)
+        }
+    }
+
+    private func reset(to resetValue: Int) {
+        if value != resetValue { model.set(key, resetValue) }
     }
 
     private var slider: some View {

@@ -18,7 +18,7 @@ support it matches.
 
 ## Install
 
-1. Download `CamAdjust-1.1.zip` from
+1. Download `CamAdjust-1.2.zip` from
    [Releases](https://github.com/danielwjohnston/CamAdjust/releases/latest)
    and unzip it.
 2. Move `CamAdjust.app` to `/Applications`.

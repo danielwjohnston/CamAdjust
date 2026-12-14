@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private let manager = CameraManager()
     private var statusItem: NSStatusItem?
     private var panel: NSWindow?
+    /// Links that arrived while the app was still launching.
+    private var pendingLinks: [URL]? = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         manager.start()
@@ -18,6 +20,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             Store.shared.welcomeShown = true
             showPanel()
         }
+        let links = pendingLinks ?? []
+        pendingLinks = nil
+        links.forEach(openLink)
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if pendingLinks != nil { pendingLinks?.append(contentsOf: urls) } else { urls.forEach(openLink) }
+    }
+
+    private func openLink(_ url: URL) {
+        if ProfileLink(url)?.apply(to: manager.cameras) != true {
+            // Passed as an argument: a link is untrusted and full of % signs.
+            NSLog("No connected camera and profile match the link %@", url.absoluteString)
+            NSSound.beep()
+        }
+        // Opening a link activates the app. With no panel to show, give the
+        // keyboard back to the app that was in use.
+        if panel?.isVisible != true { NSApp.hide(nil) }
     }
 
     /// Opening the app again (Finder, Spotlight) shows the panel; this is
@@ -65,8 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.addItem(toggle)
         menu.addItem(.separator())
 
-        if manager.cameras.isEmpty {
-            let none = NSMenuItem(title: "No UVC cameras found", action: nil, keyEquivalent: "")
+        if manager.cameras.isEmpty && manager.phones.isEmpty {
+            let none = NSMenuItem(title: "No cameras found", action: nil, keyEquivalent: "")
             none.isEnabled = false
             menu.addItem(none)
         }
@@ -104,6 +124,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             }
             cameraItem.submenu = sub
             menu.addItem(cameraItem)
+        }
+        for phone in manager.phones {
+            let item = NSMenuItem(title: phone.name, action: #selector(openCamera(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = phone.id
+            menu.addItem(item)
         }
 
         menu.addItem(.separator())

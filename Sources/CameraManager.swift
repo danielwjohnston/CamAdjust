@@ -26,7 +26,7 @@ final class CameraModel: ObservableObject, Identifiable {
         refreshFormat()
     }
 
-    func refreshFormat() { formatText = Self.formatText(uniqueID: camera.uniqueID) }
+    func refreshFormat() { formatText = captureFormatText(uniqueID: camera.uniqueID) }
 
     func state(_ key: String) -> ControlState? { states.first { $0.spec.key == key } }
 
@@ -53,12 +53,12 @@ final class CameraModel: ObservableObject, Identifiable {
     }
 
     /// True when the camera already has these settings. Values the camera is
-    /// driving itself are ignored, because they drift with the light.
+    /// driving itself, or won't change, are ignored.
     func matches(_ settings: SettingValues) -> Bool {
         let exposureIsAuto = controlSpecs.first { $0.key == "exposure" }.map(isAutomatic) ?? false
         let comparable = settings.filter { key, _ in
-            guard let spec = state(key)?.spec else { return false }
-            return !isAutomatic(spec) && !(key == "gain" && exposureIsAuto)
+            guard let state = state(key), !state.readOnly else { return false }
+            return !isAutomatic(state.spec) && !(key == "gain" && exposureIsAuto)
         }
         return !comparable.isEmpty && comparable.allSatisfy { values[$0.key] == $0.value }
     }
@@ -127,36 +127,49 @@ final class CameraModel: ObservableObject, Identifiable {
         guard let last = Store.shared.lastSettings(for: modelID) else { return }
         camera.apply(last)
     }
-
-    private static func formatText(uniqueID: String) -> String {
-        guard let device = captureDevice(uniqueID: uniqueID) else { return "" }
-        let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
-        let duration = device.activeVideoMinFrameDuration
-        let fps = duration.seconds > 0 ? 1 / duration.seconds : device.activeFormat.videoSupportedFrameRateRanges
-            .map(\.maxFrameRate).max() ?? 0
-        return String(format: "%d × %d  ·  %.0f fps", dims.width, dims.height, fps)
-    }
 }
 
-/// The AVFoundation device for a UVC camera. Built-in cameras are included
-/// because some Macs connect theirs over USB.
-func captureDevice(uniqueID: String) -> AVCaptureDevice? {
-    var types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera]
+/// Every camera AVFoundation offers. Built-in cameras are included because
+/// some Macs connect theirs over USB.
+func captureDevices() -> [AVCaptureDevice] {
+    var types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera, .deskViewCamera]
     if #available(macOS 14.0, *) {
-        types.append(.external)
+        types += [.external, .continuityCamera]
     } else {
         types.append(.externalUnknown)
     }
-    return AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .unspecified)
-        .devices.first { $0.uniqueID.lowercased() == uniqueID.lowercased() }
+    return AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .unspecified).devices
+}
+
+func captureDevice(uniqueID: String) -> AVCaptureDevice? {
+    captureDevices().first { $0.uniqueID.lowercased() == uniqueID.lowercased() }
+}
+
+/// For example "1920 × 1080  ·  30 fps", or empty if the camera is gone.
+func captureFormatText(uniqueID: String) -> String {
+    guard let device = captureDevice(uniqueID: uniqueID) else { return "" }
+    let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+    let duration = device.activeVideoMinFrameDuration
+    let fps = duration.seconds > 0 ? 1 / duration.seconds : device.activeFormat.videoSupportedFrameRateRanges
+        .map(\.maxFrameRate).max() ?? 0
+    return String(format: "%d × %d  ·  %.0f fps", dims.width, dims.height, fps)
 }
 
 /// Owns the camera list, hot-plug notifications, timers and schedules.
 final class CameraManager: ObservableObject {
     @Published private(set) var cameras: [CameraModel] = []
+    @Published private(set) var phones: [PhoneCamera] = []
     @Published var selectedID: String?
 
-    var selected: CameraModel? { cameras.first { $0.id == selectedID } ?? cameras.first }
+    /// An iPhone is shown when it's picked, or when there's nothing else.
+    var selectedPhone: PhoneCamera? {
+        phones.first { $0.id == selectedID } ?? (cameras.isEmpty ? phones.first : nil)
+    }
+
+    /// The selected USB webcam; nil while an iPhone is selected.
+    var selected: CameraModel? {
+        selectedPhone == nil ? cameras.first { $0.id == selectedID } ?? cameras.first : nil
+    }
 
     private var notifyPort: IONotificationPortRef?
     private var addedIterator: io_iterator_t = 0
@@ -169,8 +182,16 @@ final class CameraManager: ObservableObject {
     private var observers: [NSObjectProtocol] = []
 
     func start() {
+        refreshPhones()
         rescan(applyStartupProfiles: true)
         registerHotPlug()
+        // iPhones come and go over Wi-Fi, so they never appear as USB events.
+        for name in [Notification.Name.AVCaptureDeviceWasConnected, .AVCaptureDeviceWasDisconnected] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil,
+                                                                    queue: .main) { [weak self] _ in
+                self?.refreshPhones()
+            })
+        }
         registerSleepWake()
         installTicker()
         installSchedules()
@@ -189,7 +210,7 @@ final class CameraManager: ObservableObject {
         let next = UVCCamera.discover().map(CameraModel.init)
         let newlyFound = next.filter { !previous.contains($0.id) }
         cameras = next
-        if selectedID == nil || !cameras.contains(where: { $0.id == selectedID }) {
+        if !cameras.contains(where: { $0.id == selectedID }) && !phones.contains(where: { $0.id == selectedID }) {
             selectedID = cameras.first?.id
         }
         if applyStartupProfiles {
@@ -200,6 +221,17 @@ final class CameraManager: ObservableObject {
             }
         }
         NotificationCenter.default.post(name: .camerasChanged, object: nil)
+    }
+
+    private func refreshPhones() {
+        let next = PhoneCamera.discover()
+        guard next.map(\.id) != phones.map(\.id) else { return }
+        // Fall back to a webcam for good, so a phone that comes back later
+        // doesn't turn its camera on by itself.
+        if phones.contains(where: { $0.id == selectedID }) && !next.contains(where: { $0.id == selectedID }) {
+            selectedID = cameras.first?.id
+        }
+        phones = next
     }
 
     private func scheduleRescan() {

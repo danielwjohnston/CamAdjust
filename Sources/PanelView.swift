@@ -44,11 +44,9 @@ struct PanelView: View {
             if let model = manager.selected {
                 HStack(spacing: 0) {
                     VStack(spacing: 12) {
-                        header(model)
+                        header(model.id, FormatLabel(source: model))
                         if prefs.showPreview {
-                            CameraPreview(uniqueID: model.id) { model.refreshFormat() }.id(model.id)
-                                .aspectRatio(16 / 9, contentMode: .fit)
-                                .layoutPriority(1)
+                            preview(model.id) { model.refreshFormat() }
                         }
                         ProfilesView(model: model).id(model.id)
                             .frame(minHeight: 150, maxHeight: .infinity)
@@ -59,11 +57,27 @@ struct PanelView: View {
                     ControlsColumn(model: model).id(model.id)
                         .frame(width: 420)
                 }
+            } else if let phone = manager.selectedPhone {
+                HStack(spacing: 0) {
+                    VStack(spacing: 12) {
+                        header(phone.id, FormatLabel(source: phone))
+                        if prefs.showPreview {
+                            preview(phone.id, unavailable: "No picture from this iPhone. Keep it near your Mac, "
+                                    + "locked and still.") { phone.refreshFormat() }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(16)
+                    .frame(minWidth: 480, maxWidth: .infinity)
+                    Divider()
+                    PhoneColumn(phone: phone).id(phone.id)
+                        .frame(width: 300)
+                }
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "web.camera").font(.system(size: 40)).foregroundStyle(.secondary)
-                    Text("No UVC cameras found").font(.headline)
-                    Text("Connect a USB webcam. It will appear here automatically.")
+                    Text("No cameras found").font(.headline)
+                    Text("Connect a USB webcam or bring your iPhone near. It will appear here automatically.")
                         .foregroundStyle(.secondary)
                     preferencesButton.padding(.top, 8)
                 }
@@ -73,14 +87,25 @@ struct PanelView: View {
         .frame(minWidth: 901, minHeight: 540)
     }
 
-    private func header(_ model: CameraModel) -> some View {
+    private func preview(_ id: String, unavailable: String = "No picture from this webcam",
+                         onRunning: @escaping () -> Void) -> some View {
+        CameraPreview(uniqueID: id, unavailable: unavailable, onRunning: onRunning).id(id)
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .layoutPriority(1)
+    }
+
+    private func header(_ id: String, _ format: some View) -> some View {
         HStack(spacing: 8) {
-            Picker("Webcam", selection: Binding(get: { model.id }, set: { manager.selectedID = $0 })) {
+            Picker("Webcam", selection: Binding(get: { id }, set: { manager.selectedID = $0 })) {
                 ForEach(manager.cameras) { Text($0.name).tag($0.id) }
+                if !manager.phones.isEmpty {
+                    Divider()
+                    ForEach(manager.phones) { Text($0.name).tag($0.id) }
+                }
             }
             .labelsHidden()
             .frame(maxWidth: 260)
-            Text(model.formatText).font(.callout).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            format.font(.callout).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             Spacer(minLength: 0)
             Toggle(isOn: $prefs.showPreview) { Image(systemName: "video") }
                 .toggleStyle(.button)
@@ -98,6 +123,18 @@ struct PanelView: View {
                 PreferencesView().frame(width: 440, height: 430)
             }
     }
+}
+
+protocol FormatSource: ObservableObject {
+    var formatText: String { get }
+}
+extension CameraModel: FormatSource {}
+extension PhoneCamera: FormatSource {}
+
+/// Observes the camera itself, so the text updates once video starts.
+private struct FormatLabel<Source: FormatSource>: View {
+    @ObservedObject var source: Source
+    var body: some View { Text(source.formatText) }
 }
 
 final class PopoverState: ObservableObject {
@@ -244,6 +281,7 @@ struct ControlRow: View {
     /// The camera's default, if it can be set: some cameras report one
     /// outside the range or modes they support.
     private var resetValue: Int? {
+        if state.readOnly { return nil }
         switch state.spec.kind {
         case .slider: return (state.min...state.max).contains(state.def) ? state.def : nil
         case .choice: return state.choices.contains { $0.value == state.def } ? state.def : nil
@@ -259,14 +297,18 @@ struct ControlRow: View {
         switch state.spec.kind {
         case .toggle:
             Toggle(state.spec.title, isOn: Binding(get: { value != 0 }, set: { model.set(key, $0 ? 1 : 0) }))
+                .disabled(state.readOnly)
+                .help(state.readOnly ? readOnlyHelp : "")
         case .choice:
             HStack(spacing: 8) {
                 label
-                Picker(state.spec.title, selection: Binding(get: { value }, set: { model.set(key, $0) })) {
-                    ForEach(state.choices, id: \.value) { Text($0.title).tag($0.value) }
+                if state.readOnly {
+                    Text(state.choices.first { $0.value == value }?.title ?? String(value))
+                        .foregroundStyle(.secondary)
+                        .help(readOnlyHelp)
+                } else {
+                    picker
                 }
-                .labelsHidden()
-                .fixedSize()
             }
         case .relative:
             HStack(spacing: 8) {
@@ -279,6 +321,16 @@ struct ControlRow: View {
         case .slider:
             slider
         }
+    }
+
+    private let readOnlyHelp = "This webcam doesn't let apps change this setting."
+
+    private var picker: some View {
+        Picker(state.spec.title, selection: Binding(get: { value }, set: { model.set(key, $0) })) {
+            ForEach(state.choices, id: \.value) { Text($0.title).tag($0.value) }
+        }
+        .labelsHidden()
+        .fixedSize()
     }
 
     /// Double-clicking the name, or its context menu, resets this control.
@@ -326,14 +378,15 @@ struct ControlRow: View {
                         .labelsHidden()
                 }
             }
-            .disabled(automatic)
-            .opacity(automatic ? 0.5 : 1)
+            .disabled(automatic || state.readOnly)
+            .opacity(automatic || state.readOnly ? 0.5 : 1)
             // The column is kept on every row so the sliders line up.
             Group {
                 if let auto {
                     Toggle("Auto", isOn: Binding(get: { (model.values[auto.spec.key] ?? auto.cur) != 0 },
                                                  set: { model.set(auto.spec.key, $0 ? 1 : 0) }))
-                        .help(auto.spec.title)
+                        .disabled(auto.readOnly)
+                        .help(auto.readOnly ? readOnlyHelp : auto.spec.title)
                         .accessibilityLabel(auto.spec.title)
                 } else {
                     Color.clear.frame(height: 1)
@@ -429,6 +482,11 @@ struct ProfilesView: View {
                     get: { vm.startup == name },
                     set: { Store.shared.setStartupProfile($0 ? name : nil, for: model.modelID); reload() }))
                 Button("Daily Schedule…") { vm.scheduling = name }
+                Button("Copy Link for Shortcuts") {
+                    guard let url = ProfileLink(profile: name, camera: model.name).url else { return }
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                }
                 if name != Store.cameraDefaultProfile {
                     Divider()
                     Button("Delete…", role: .destructive) { vm.deleting = name }

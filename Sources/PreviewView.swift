@@ -100,10 +100,12 @@ final class PreviewSession: ObservableObject {
 
 struct CameraPreview: View {
     @StateObject private var preview: PreviewSession
+    private let unavailable: String
     private let onRunning: () -> Void
 
     /// `onRunning` is called each time video starts; the format may be new.
-    init(uniqueID: String, onRunning: @escaping () -> Void) {
+    init(uniqueID: String, unavailable: String, onRunning: @escaping () -> Void) {
+        self.unavailable = unavailable
         self.onRunning = onRunning
         _preview = StateObject(wrappedValue: PreviewSession(uniqueID: uniqueID))
     }
@@ -118,7 +120,7 @@ struct CameraPreview: View {
             case .starting:
                 ProgressView().controlSize(.small)
             case .unavailable:
-                Text("No picture from this webcam").foregroundStyle(.secondary)
+                Text(unavailable).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
             case .denied:
                 VStack(spacing: 8) {
                     Text("Allow camera access to see the live preview.")

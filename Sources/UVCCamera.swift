@@ -38,6 +38,7 @@ private typealias USBInterfaceRef = UnsafeMutablePointer<UnsafeMutablePointer<IO
 private typealias USBDeviceRef = UnsafeMutablePointer<UnsafeMutablePointer<IOUSBDeviceInterface>?>
 
 private let kNotResponding = IOReturn(bitPattern: 0xE00002ED)
+private let kPipeStalled = IOReturn(bitPattern: 0xE000404F)  // how a camera refuses a request
 
 // MARK: Topology
 
@@ -94,6 +95,8 @@ struct ControlState {
     var cur: Int
     /// For choice controls: the options this camera supports.
     var choices: [ControlChoice] = []
+    /// The camera reports this value but refuses to change it.
+    var readOnly = false
 }
 
 // MARK: Vendor quirks
@@ -159,6 +162,8 @@ final class UVCCamera {
     private let deviceService: io_service_t
     private let topology: UVCTopology
     private let queue: DispatchQueue
+    /// Whether each control checked so far is read-only. Used only on `queue`.
+    private var readOnlyControls: [String: Bool] = [:]
 
     private init(name: String, vendorID: UInt16, productID: UInt16, locationID: UInt32,
                  interface: USBInterfaceRef, deviceService: io_service_t, topology: UVCTopology) {
@@ -426,7 +431,24 @@ final class UVCCamera {
         }
     }
 
+    /// GET_INFO says whether a control can be set, but some cameras (Apple's
+    /// built-in one) say no for controls that do work. So when it says no,
+    /// write the current value back and see if the camera refuses.
+    private func isReadOnly(_ spec: ControlSpec, current: Int) -> Bool {
+        if let known = readOnlyControls[spec.key] { return known }
+        var readOnly = false
+        // A control gated by an auto mode may be refused only while that's on.
+        if spec.dependsOn == nil, let info = try? getInfo(spec), info & 0x02 == 0 {
+            do { try setField(spec, current) } catch UVCError.io(kPipeStalled) { readOnly = true } catch {
+                return false  // No clear answer, so ask again next time.
+            }
+        }
+        readOnlyControls[spec.key] = readOnly
+        return readOnly
+    }
+
     private func writeValue(_ spec: ControlSpec, _ value: Int) throws {
+        if readOnlyControls[spec.key] == true { return }
         var value = value
         if spec.key == "exposure" && usesExposureKnob {
             value = exposure(fromKnob: value)
@@ -444,7 +466,15 @@ final class UVCCamera {
 
     /// Reads every supported control.
     func readStates() -> [ControlState] {
-        queue.sync { controlSpecs.compactMap(readState) }
+        queue.sync {
+            controlSpecs.compactMap { spec in
+                guard var state = readState(spec) else { return nil }
+                if case .relative = spec.kind { return state }
+                // Read again: for some cameras `cur` is a converted value.
+                if let raw = try? getField(spec, .getCur) { state.readOnly = isReadOnly(spec, current: raw) }
+                return state
+            }
+        }
     }
 
     /// Reads only the current values of the given keys.
